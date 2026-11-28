@@ -38,6 +38,7 @@
 import { ref, type PropType, watch, computed, onMounted, onUnmounted, nextTick } from 'vue';
 import type { Image } from '@/core/entities/Image';
 import { useOpenSeadragon } from '@/presentation/composables/annotator/useOpenSeadragon';
+import { useEdgeAutoPan } from '@/presentation/composables/annotator/useEdgeAutoPan';
 import { useAnnotationTypeStore } from '@/stores/annotation_type';
 import { useAnnotationStore } from '@/stores/annotation';
 import LocalAnnotationModal from './LocalAnnotationModal.vue';
@@ -65,6 +66,8 @@ const {
   stopDrawing,
   panByPixels,
   zoomAtClientPoint,
+  isPolygonInProgress,
+  syncRubberbandToClientPoint,
   updateLabelOverlays,
   highlightAnnotation,
   anno,
@@ -240,6 +243,19 @@ function handleCapturedPointerCancel(e: PointerEvent) {
   resetSpacePanning();
 }
 
+// --- EDGE AUTO-PAN ---
+// While a polygon is half-drawn, resting the cursor near a viewer edge scrolls the
+// image that way, so tracing past the visible area doesn't need Space. Space-to-pan
+// above still works for bigger jumps.
+const edgeAutoPan = useEdgeAutoPan({
+  getElement: () => document.getElementById(viewerId),
+  isActive: () =>
+    props.isDrawingMode && !anyModalOpen() && !isSpacePanning.value && isPolygonInProgress(),
+  isBlockedTarget: isOnOsdControl,
+  panByPixels: (dx, dy) => panByPixels(dx, dy, true),
+  onPanned: syncRubberbandToClientPoint,
+});
+
 function handleWindowBlur() {
   resetSpacePanning();
 }
@@ -267,6 +283,7 @@ onMounted(() => {
   window.addEventListener('pointermove', handleCapturedPointerMove, { capture: true });
   window.addEventListener('pointerup', handleCapturedPointerUp, { capture: true });
   window.addEventListener('pointercancel', handleCapturedPointerCancel, { capture: true });
+  edgeAutoPan.start();
 });
 
 onUnmounted(() => {
@@ -304,6 +321,7 @@ watch(
     if (isDrawing) startDrawing();
     else {
       resetSpacePanning();
+      edgeAutoPan.stop();
       stopDrawing();
     }
   },
