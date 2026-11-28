@@ -375,7 +375,7 @@ export function useOpenSeadragon(viewerId: string) {
   // Space-to-pan drives the viewport directly instead — same math (including the
   // constrainDuringPan edge clamp) OSD's own canvas-drag handler uses internally, so it
   // feels identical to native drag-to-pan instead of over-panning past the image bounds.
-  function panByPixels(dxPixels: number, dyPixels: number) {
+  function panByPixels(dxPixels: number, dyPixels: number, immediately = false) {
     if (!viewer.value) return;
     const v = viewer.value as any;
     const viewport = v.viewport;
@@ -392,7 +392,40 @@ export function useOpenSeadragon(viewerId: string) {
       if (constrainedBounds.yConstrained) pixelDelta.y = 0;
     }
 
-    viewport.panBy(viewport.deltaPointsFromPixels(pixelDelta));
+    viewport.panBy(viewport.deltaPointsFromPixels(pixelDelta), immediately);
+  }
+
+  // Annotorious's active drawing tool. Not public API, but the property names survive
+  // the minified bundle (OSDAnnotationLayer reads tools.current.* itself). Returns null
+  // if a future Annotorious version moves them, and callers then just skip the extras.
+  function getActiveDrawingTool(): any | null {
+    return (anno.value as any)?._app?.current?.annotationLayer?.tools?.current ?? null;
+  }
+
+  // True between a polygon's first vertex and its closing double-click.
+  function isPolygonInProgress(): boolean {
+    return isDrawingActive.value && !!getActiveDrawingTool()?.isDrawing;
+  }
+
+  // Panning moves the image under a cursor that hasn't moved, and no mousemove fires,
+  // so the polygon's trailing edge would stay pinned to the old image spot. This
+  // re-aims it at what's under the cursor now. The annotation layer draws in image
+  // pixel coordinates, the same space OSD's viewerElementToImageCoordinates gives.
+  function syncRubberbandToClientPoint(clientX: number, clientY: number) {
+    const tool = getActiveDrawingTool();
+    const v = viewer.value as any;
+    if (!tool?.isDrawing || typeof tool.onMouseMove !== 'function' || !v) return;
+    const item = v.world?.getItemAt(0);
+    if (!item) return;
+    const rect = v.element.getBoundingClientRect();
+    const pt = item.viewerElementToImageCoordinates(
+      new OpenSeadragon.Point(clientX - rect.left, clientY - rect.top)
+    );
+    try {
+      tool.onMouseMove(pt.x, pt.y);
+    } catch {
+      /* rubberband not ready yet — the next real mousemove will catch up */
+    }
   }
 
   // Scroll-to-zoom during drawing: also disabled by setMouseNavEnabled(false) in
@@ -755,6 +788,7 @@ export function useOpenSeadragon(viewerId: string) {
 
   return {
     loading, loadImage, loadAnnotations, startDrawing, stopDrawing, panByPixels, zoomAtClientPoint,
+    isPolygonInProgress, syncRubberbandToClientPoint,
     anno, viewer, updateLabelOverlays, highlightAnnotation,
     onSelectionCreated, onAnnotationSelected, onAnnotationCreated, onAnnotationDeselected, onDeleteAnnotationRequest, onEditAnnotationRequest, onRejectAnnotationRequest
   };
